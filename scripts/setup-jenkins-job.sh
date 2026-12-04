@@ -7,7 +7,7 @@ set -e
 cd /tmp
 
 curl -fsSL -o jpm.jar \
-  https://github.com/jenkinsci/plugin-installation-manager-tool/releases/latest/download/jenkins-plugin-manager.jar
+  https://github.com/jenkinsci/plugin-installation-manager-tool/releases/download/2.17.0/jenkins-plugin-manager-2.17.0.jar
 
 systemctl stop jenkins
 java -jar jpm.jar --war /usr/share/java/jenkins.war -d /var/lib/jenkins/plugins \
