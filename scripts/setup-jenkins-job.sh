@@ -56,6 +56,13 @@ cat > /var/lib/jenkins/jobs/easypick-cd/config.xml <<'XML'
 </flow-definition>
 XML
 
+# Ubuntu 26.04 mounts /tmp as a small tmpfs (<1 GB); Jenkins then marks the
+# built-in node offline for low temp space. Keep Jenkins temp files on disk.
+mkdir -p /var/lib/jenkins/tmp /etc/systemd/system/jenkins.service.d
+printf '[Service]\nEnvironment="JAVA_OPTS=-Djava.awt.headless=true -Djava.io.tmpdir=/var/lib/jenkins/tmp"\n' \
+  > /etc/systemd/system/jenkins.service.d/override.conf
+systemctl daemon-reload
+
 chown -R jenkins:jenkins /var/lib/jenkins
 systemctl start jenkins
 echo "JENKINS-SETUP-DONE: first build starts within ~5 minutes"
