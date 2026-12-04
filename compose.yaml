@@ -1,6 +1,10 @@
 services:
   frontend:
-    image: risapan07/easypick-frontend:1.0.1
+    build:
+      context: ./Frontend
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
+    image: risapan07/easypick-frontend:${IMAGE_TAG:-latest}
     container_name: easypick-frontend
     restart: unless-stopped
     ports:
@@ -9,7 +13,8 @@ services:
       - backend
 
   backend:
-    image: risapan07/easypick-backend:1.0.2
+    build: ./Backend
+    image: risapan07/easypick-backend:${IMAGE_TAG:-latest}
     container_name: easypick-backend
     restart: unless-stopped
     ports:
