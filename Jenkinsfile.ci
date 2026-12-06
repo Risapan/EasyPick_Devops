@@ -1,7 +1,8 @@
 // EasyPick CI pipeline: runs on the Mac Jenkins (job "EasyPick", http://localhost:8080).
 // Checks the code, builds the images, tests a throwaway copy of the stack,
-// then pushes the images to Docker Hub.
-// It deploys nothing: CD is the separate Jenkinsfile, run by Jenkins on the EC2 VM.
+// updates the app on
+// this Mac (http://localhost:5173), then pushes the images to Docker Hub.
+// The EC2 deployment is separate: see Jenkinsfile, run by Jenkins on the EC2 VM.
 pipeline {
     agent any
 
@@ -96,7 +97,23 @@ pipeline {
             }
         }
 
-        // Only reached when every check above passed
+        // The stages below are only reached when every check above passed.
+        // Runs before the push, so a slow upload doesn't delay the local app.
+        stage('Deploy to localhost') {
+            environment {
+                // The persistent local app: same project name (and database volume)
+                // as a manual `docker compose up` in the repo
+                COMPOSE_PROJECT_NAME = 'easypick_devops'
+                COMPOSE_FILE         = 'compose.yaml'
+            }
+            steps {
+                // Must match the password the local MySQL volume was created with
+                withCredentials([string(credentialsId: 'mysql-root-password', variable: 'MYSQL_ROOT_PASSWORD')]) {
+                    sh './scripts/ci-deploy-local.sh'
+                }
+            }
+        }
+
         stage('Push to Docker Hub') {
             steps {
                 // Jenkins credential (auto-generated ID): Docker Hub username + access token
@@ -118,7 +135,7 @@ pipeline {
             '''
         }
         success {
-            echo 'EasyPick CI passed'
+            echo 'EasyPick CI passed. App: http://localhost:5173'
         }
         failure {
             echo 'EasyPick CI failed. Check the console output.'
