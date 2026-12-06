@@ -1,5 +1,6 @@
 // EasyPick CI pipeline: runs on the Mac Jenkins (job "EasyPick", http://localhost:8080).
-// Checks the code, builds the images and tests a throwaway copy of the stack.
+// Checks the code, builds the images, tests a throwaway copy of the stack,
+// then pushes the images to Docker Hub.
 // It deploys nothing: CD is the separate Jenkinsfile, run by Jenkins on the EC2 VM.
 pipeline {
     agent any
@@ -91,6 +92,18 @@ pipeline {
             post {
                 failure {
                     sh 'docker compose ps -a; docker compose logs --tail=50 || true'
+                }
+            }
+        }
+
+        // Only reached when every check above passed
+        stage('Push to Docker Hub') {
+            steps {
+                // Jenkins credential (auto-generated ID): Docker Hub username + access token
+                withCredentials([usernamePassword(credentialsId: '1b8d0f5a-7133-4a83-80e8-ac3c4ef2d464',
+                                                  usernameVariable: 'DOCKERHUB_USER',
+                                                  passwordVariable: 'DOCKERHUB_TOKEN')]) {
+                    sh './scripts/ci-push-images.sh'
                 }
             }
         }
