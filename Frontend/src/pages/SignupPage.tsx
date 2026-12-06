@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import axios from "axios";
 import { useAuth } from "../context/AuthContext";
 import "./SignupPage.css";
 
@@ -34,13 +35,14 @@ function SignupPage() {
 
       // Redirect to login after brief delay
       setTimeout(() => navigate("/login"), 1500);
-    } catch (error: any) {
-      const serverMessage = error.response?.data?.message;
+    } catch (error) {
+      const serverMessage = axios.isAxiosError(error) ? error.response?.data?.message : undefined;
+      const message = error instanceof Error ? error.message : "";
       const errorText =
         serverMessage ||
-        (error.message === "Network Error"
+        (message === "Network Error"
           ? "Cannot connect to backend server. Make sure the backend is running on http://localhost:8000."
-          : error.message || "Registration failed. Please try again.");
+          : message || "Registration failed. Please try again.");
 
       setFeedback({ type: "error", text: errorText });
     } finally {

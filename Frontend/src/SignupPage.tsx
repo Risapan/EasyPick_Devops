@@ -46,12 +46,13 @@ function SignupPage() {
       setEmail("");
       setPassword("");
       setRole("customer");
-    } catch (error: any) {
+    } catch (error) {
       console.error("Registration error:", error);
-      const serverMessage = error.response?.data?.message;
+      const serverMessage = axios.isAxiosError(error) ? error.response?.data?.message : undefined;
+      const message = error instanceof Error ? error.message : "";
       const errorText =
         serverMessage ||
-        (error.message === "Network Error"
+        (message === "Network Error"
           ? "Cannot connect to backend server. Make sure the backend is running on http://localhost:8000."
           : "Registration failed. Please try again.");
 

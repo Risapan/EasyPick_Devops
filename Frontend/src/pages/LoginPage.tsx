@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import axios from "axios";
 import { useAuth } from "../context/AuthContext";
 import "./LoginPage.css";
 
@@ -25,13 +26,14 @@ function LoginPage() {
       await login(email, password);
       setFeedback({ type: "success", text: "Login successful! Redirecting..." });
       setTimeout(() => navigate("/dashboard"), 600);
-    } catch (error: any) {
-      const serverMessage = error.response?.data?.message;
+    } catch (error) {
+      const serverMessage = axios.isAxiosError(error) ? error.response?.data?.message : undefined;
+      const message = error instanceof Error ? error.message : "";
       const errorText =
         serverMessage ||
-        (error.message === "Network Error"
+        (message === "Network Error"
           ? "Cannot connect to server. Make sure the backend is running."
-          : error.message || "Login failed. Please try again.");
+          : message || "Login failed. Please try again.");
 
       setFeedback({ type: "error", text: errorText });
     } finally {
