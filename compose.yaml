@@ -1,3 +1,5 @@
+# Runs without a .env file: the defaults below are for local use only.
+# MySQL is not published outside Docker; EC2 sets its own generated password.
 services:
   frontend:
     build:
@@ -25,9 +27,9 @@ services:
       DB_HOST: mysql
       DB_PORT: 3306
       DB_USER: root
-      DB_PASSWORD: ${MYSQL_ROOT_PASSWORD}
-      DB_NAME: ${MYSQL_DATABASE}
-      FRONTEND_URL: ${FRONTEND_URL}
+      DB_PASSWORD: ${MYSQL_ROOT_PASSWORD:-easypick-local}
+      DB_NAME: ${MYSQL_DATABASE:-easypick}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
     depends_on:
       mysql:
         condition: service_healthy
@@ -37,8 +39,8 @@ services:
     container_name: easypick-mysql
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
-      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-easypick-local}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-easypick}
     volumes:
       - mysql_data:/var/lib/mysql
       - ./Backend/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro

@@ -1,17 +1,20 @@
-// EasyPick CI pipeline: runs on the Mac Jenkins (job "EasyPick", http://localhost:8080).
+// EasyPick CI pipeline: works on any Mac/Linux Jenkins that has Git and Docker.
+// In the Jenkins job, set Script Path to Jenkinsfile.ci.
 // Checks the code, builds the images, tests a throwaway copy of the stack,
-// updates the app on
-// this Mac (http://localhost:5173), then pushes the images to Docker Hub.
+// updates the local
+// app (http://localhost:5173), then pushes the images to Docker Hub.
 // The EC2 deployment is separate: see Jenkinsfile, run by Jenkins on the EC2 VM.
 pipeline {
     agent any
 
     environment {
-        // brew-service Jenkins doesn't inherit the shell PATH (docker, node, npm)
+        // brew-service Jenkins doesn't inherit the shell PATH (docker)
         PATH                 = "${env.HOME}/.docker/bin:/usr/local/bin:/opt/homebrew/bin:${env.PATH}"
         // Unique per build, so cleanup can only ever remove this build's containers and data
         COMPOSE_PROJECT_NAME = "easypick-ci-${env.BUILD_NUMBER}"
         COMPOSE_FILE         = 'compose.yaml:compose.ci.yaml'
+        // Keep macOS metadata files out of the archives sent to Docker
+        COPYFILE_DISABLE     = '1'
         IMAGE_TAG            = "ci-${env.BUILD_NUMBER}"
         // Throwaway values for the test stack; no real credentials are needed
         MYSQL_ROOT_PASSWORD  = "ci-only-${env.BUILD_NUMBER}"
@@ -40,35 +43,27 @@ pipeline {
 
         stage('Check Environment') {
             steps {
-                sh 'git --version && node --version && npm --version && docker compose version'
+                sh 'git --version && docker --version && docker compose version'
                 sh '''
                     docker info >/dev/null 2>&1 || {
-                        echo 'ERROR: Docker is not running. Start Docker Desktop, then build again.'
+                        echo 'ERROR: Jenkins cannot use Docker. Start Docker; on Linux also run: sudo usermod -aG docker jenkins && sudo systemctl restart jenkins'
                         exit 1
                     }
                 '''
             }
         }
 
+        // Run inside a Node container, so the Jenkins machine needs no Node install
         stage('Code Checks') {
             parallel {
                 stage('Backend') {
                     steps {
-                        dir('Backend') {
-                            sh 'npm ci --no-fund --no-audit'
-                            sh 'find . -name "*.js" -not -path "./node_modules/*" -print0 | xargs -0 -n1 node --check'
-                            sh 'npm audit --omit=dev --audit-level=critical'
-                        }
+                        sh './scripts/ci-code-checks.sh backend'
                     }
                 }
                 stage('Frontend') {
                     steps {
-                        dir('Frontend') {
-                            sh 'npm ci --no-fund --no-audit'
-                            sh 'npm run lint'
-                            sh 'npm run build'
-                            sh 'npm audit --omit=dev --audit-level=critical'
-                        }
+                        sh './scripts/ci-code-checks.sh frontend'
                     }
                 }
             }
@@ -107,20 +102,36 @@ pipeline {
                 COMPOSE_FILE         = 'compose.yaml'
             }
             steps {
-                // Must match the password the local MySQL volume was created with
-                withCredentials([string(credentialsId: 'mysql-root-password', variable: 'MYSQL_ROOT_PASSWORD')]) {
-                    sh './scripts/ci-deploy-local.sh'
+                script {
+                    try {
+                        // Must match the password this machine's MySQL volume was created with
+                        withCredentials([string(credentialsId: 'mysql-root-password', variable: 'MYSQL_ROOT_PASSWORD')]) {
+                            sh './scripts/ci-deploy-local.sh'
+                        }
+                    } catch (org.jenkinsci.plugins.credentialsbinding.impl.CredentialNotFoundException e) {
+                        echo 'No mysql-root-password credential here: using the local default from compose.yaml'
+                        withEnv(['MYSQL_ROOT_PASSWORD=']) {
+                            sh './scripts/ci-deploy-local.sh'
+                        }
+                    }
                 }
             }
         }
 
+        // Skipped on a Jenkins that has no Docker Hub login. To enable it there, add a
+        // "Username with password" credential (Docker Hub access token) with this ID.
         stage('Push to Docker Hub') {
             steps {
-                // Jenkins credential (auto-generated ID): Docker Hub username + access token
-                withCredentials([usernamePassword(credentialsId: '1b8d0f5a-7133-4a83-80e8-ac3c4ef2d464',
-                                                  usernameVariable: 'DOCKERHUB_USER',
-                                                  passwordVariable: 'DOCKERHUB_TOKEN')]) {
-                    sh './scripts/ci-push-images.sh'
+                script {
+                    try {
+                        withCredentials([usernamePassword(credentialsId: '1b8d0f5a-7133-4a83-80e8-ac3c4ef2d464',
+                                                          usernameVariable: 'DOCKERHUB_USER',
+                                                          passwordVariable: 'DOCKERHUB_TOKEN')]) {
+                            sh './scripts/ci-push-images.sh'
+                        }
+                    } catch (org.jenkinsci.plugins.credentialsbinding.impl.CredentialNotFoundException e) {
+                        echo 'No Docker Hub credential on this Jenkins: push skipped'
+                    }
                 }
             }
         }
