@@ -18,6 +18,8 @@ echo "$V" > /var/lib/jenkins/jenkins.install.lastExecVersion
 echo "$V" > /var/lib/jenkins/jenkins.install.UpgradeWizard.state
 
 mkdir -p /var/lib/jenkins/jobs/easypick-cd
+# This folder tells the Jenkinsfile that it is running on the EC2 VM
+mkdir -p /var/lib/jenkins/easypick
 cat > /var/lib/jenkins/jobs/easypick-cd/config.xml <<'XML'
 <?xml version='1.1' encoding='UTF-8'?>
 <flow-definition plugin="workflow-job">

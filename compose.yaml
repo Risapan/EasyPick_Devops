@@ -7,20 +7,18 @@ services:
       args:
         VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
     image: risapan07/easypick-frontend:${IMAGE_TAG:-latest}
-    container_name: easypick-frontend
     restart: unless-stopped
     ports:
-      - "5173:80"
+      - "${FRONTEND_PORT:-5173}:80"
     depends_on:
       - backend
 
   backend:
     build: ./Backend
     image: risapan07/easypick-backend:${IMAGE_TAG:-latest}
-    container_name: easypick-backend
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "${BACKEND_PORT:-8000}:8000"
     environment:
       NODE_ENV: production
       PORT: 8000
@@ -36,7 +34,6 @@ services:
 
   mysql:
     image: mysql:8.4
-    container_name: easypick-mysql
     restart: unless-stopped
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-easypick-local}

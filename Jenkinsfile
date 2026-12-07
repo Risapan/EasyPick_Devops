@@ -1,23 +1,35 @@
-// EasyPick CD pipeline: runs on the Ubuntu EC2 VM (Jenkins + Docker on the same host).
-// Every run: checkout -> build images on the VM -> deploy with docker compose -> smoke test.
+// EasyPick pipeline: one file for every Jenkins (EC2 server, Mac or Linux).
+// Needs only Git and Docker. No .env file and no credentials are required.
+//
+// On EC2:    build -> deploy publicly. Tests are skipped: the VM has only 1 GB RAM.
+// Elsewhere: check -> build -> test -> deploy to localhost:5173 -> push to Docker Hub.
+def onEc2() {
+    return fileExists('/var/lib/jenkins/easypick')
+}
+
 pipeline {
     agent any
 
     environment {
-        COMPOSE_PROJECT_NAME = 'easypick'
-        IMAGE_TAG            = "${env.BUILD_NUMBER}"
-        // Homebrew Jenkins on a Mac doesn't have Docker on its PATH
-        PATH                 = "${env.PATH}:${env.HOME}/.docker/bin:/usr/local/bin:/opt/homebrew/bin"
+        // Homebrew Jenkins doesn't inherit the shell PATH
+        PATH                 = "${env.HOME}/.docker/bin:/usr/local/bin:/opt/homebrew/bin:${env.PATH}"
+        // Unique per build, so cleanup can only remove this build's test containers and data.
+        // scripts/deploy.sh sets the real project name.
+        COMPOSE_PROJECT_NAME = "easypick-ci-${env.BUILD_NUMBER}"
+        IMAGE_TAG            = "ci-${env.BUILD_NUMBER}"
+        // Keep macOS metadata files out of the archives sent to Docker
+        COPYFILE_DISABLE     = '1'
     }
 
     options {
         timestamps()
         timeout(time: 40, unit: 'MINUTES')
         disableConcurrentBuilds()
+        skipDefaultCheckout()
         buildDiscarder(logRotator(numToKeepStr: '10'))
     }
 
-    // Check GitHub every ~5 minutes; a new commit on main starts a deploy
+    // Check GitHub every ~5 minutes
     triggers {
         pollSCM('H/5 * * * *')
     }
@@ -26,100 +38,123 @@ pipeline {
         stage('Checkout') {
             steps {
                 checkout scm
-                echo 'EasyPick source code downloaded!'
             }
         }
 
         stage('Check Environment') {
             steps {
                 sh 'git --version && docker --version && docker compose version'
-            }
-        }
-
-        stage('Prepare .env') {
-            steps {
                 sh '''
-                    set -e
-                    umask 077
-                    # DB password is generated once and kept outside the workspace:
-                    # the existing folder on the EC2 VM, or the home folder elsewhere
-                    SECRETS_DIR=/var/lib/jenkins/easypick
-                    [ -d "$SECRETS_DIR" ] || SECRETS_DIR="$HOME/.easypick"
-                    mkdir -p "$SECRETS_DIR"
-                    if [ ! -f "$SECRETS_DIR/db.env" ]; then
-                        echo "MYSQL_ROOT_PASSWORD=$(openssl rand -hex 24)" > "$SECRETS_DIR/db.env"
-                        echo 'Generated a new MySQL root password'
-                    fi
-
-                    # Public IP of this EC2 instance (IMDSv2); fall back to localhost
-                    TOKEN=$(curl -sf -m 3 -X PUT http://169.254.169.254/latest/api/token \
-                              -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' || true)
-                    PUBLIC_IP=$(curl -sf -m 3 -H "X-aws-ec2-metadata-token: $TOKEN" \
-                              http://169.254.169.254/latest/meta-data/public-ipv4 || true)
-                    PUBLIC_IP=${PUBLIC_IP:-localhost}
-                    echo "Deploying for host: $PUBLIC_IP"
-
-                    cat "$SECRETS_DIR/db.env" > .env
-                    {
-                        echo 'MYSQL_DATABASE=easypick'
-                        echo "VITE_API_URL=http://$PUBLIC_IP:8000"
-                        echo "FRONTEND_URL=http://$PUBLIC_IP:5173"
-                    } >> .env
+                    docker info >/dev/null 2>&1 || {
+                        echo 'ERROR: Jenkins cannot use Docker. Start Docker; on Linux also run: sudo usermod -aG docker jenkins && sudo systemctl restart jenkins'
+                        exit 1
+                    }
                 '''
             }
         }
 
-        stage('Validate Docker Compose') {
-            steps {
-                sh 'docker compose config -q'
+        // Run inside a Node container, so the Jenkins machine needs no Node install
+        stage('Code Checks') {
+            when { expression { !onEc2() } }
+            parallel {
+                stage('Backend') {
+                    steps {
+                        sh './scripts/ci-code-checks.sh backend'
+                    }
+                }
+                stage('Frontend') {
+                    steps {
+                        sh './scripts/ci-code-checks.sh frontend'
+                    }
+                }
             }
         }
 
         stage('Build Docker Images') {
             steps {
-                // One at a time: the t3.micro only has 1 GB RAM (+2 GB swap)
-                sh 'docker compose build backend'
-                sh 'docker compose build frontend'
-            }
-        }
-
-        stage('Deploy EasyPick') {
-            steps {
-                sh 'docker compose up -d --remove-orphans'
-            }
-        }
-
-        stage('Smoke Test') {
-            steps {
+                // One at a time, for the small EC2 VM
                 sh '''
-                    for i in $(seq 1 30); do
-                        fe=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:5173/ || true)
-                        be=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/ || true)
-                        echo "frontend=$fe backend=$be"
-                        if [ "$fe" = "200" ] && [ "$be" != "000" ]; then exit 0; fi
-                        sleep 5
-                    done
-                    docker compose ps
-                    docker compose logs --tail=50 backend
-                    exit 1
+                    set +x  # keep the database password out of the build log
+                    . ./scripts/host-env.sh
+                    docker compose config -q
+                    docker compose build backend
+                    docker compose build frontend
                 '''
             }
         }
 
-        stage('Clean Up Old Images') {
+        // A throwaway copy of the app, on random free ports
+        stage('Integration Test') {
+            when { expression { !onEc2() } }
+            environment {
+                FRONTEND_PORT = '127.0.0.1:0'
+                BACKEND_PORT  = '127.0.0.1:0'
+            }
             steps {
-                sh 'docker image prune -f'
-                sh 'docker compose ps'
+                sh '''
+                    docker compose up -d
+                    ./scripts/ci-smoke-test.sh \
+                        "http://$(docker compose port backend 8000)" \
+                        "http://$(docker compose port frontend 80)"
+                '''
+            }
+            post {
+                failure {
+                    sh 'docker compose ps -a; docker compose logs --tail=50 || true'
+                }
+            }
+        }
+
+        stage('Deploy') {
+            steps {
+                script {
+                    if (onEc2()) {
+                        sh './scripts/deploy.sh'
+                    } else {
+                        try {
+                            // Must match the password this machine's MySQL volume was created with
+                            withCredentials([string(credentialsId: 'mysql-root-password', variable: 'MYSQL_ROOT_PASSWORD')]) {
+                                sh './scripts/deploy.sh'
+                            }
+                        } catch (org.jenkinsci.plugins.credentialsbinding.impl.CredentialNotFoundException e) {
+                            echo 'No mysql-root-password credential here: using the default from compose.yaml'
+                            sh './scripts/deploy.sh'
+                        }
+                    }
+                }
+            }
+        }
+
+        // Skipped on a Jenkins that has no Docker Hub login. To enable it there, add a
+        // "Username with password" credential (Docker Hub access token) with this ID.
+        stage('Push to Docker Hub') {
+            when { expression { !onEc2() } }
+            steps {
+                script {
+                    try {
+                        withCredentials([usernamePassword(credentialsId: '1b8d0f5a-7133-4a83-80e8-ac3c4ef2d464',
+                                                          usernameVariable: 'DOCKERHUB_USER',
+                                                          passwordVariable: 'DOCKERHUB_TOKEN')]) {
+                            sh './scripts/ci-push-images.sh'
+                        }
+                    } catch (org.jenkinsci.plugins.credentialsbinding.impl.CredentialNotFoundException e) {
+                        echo 'No Docker Hub credential on this Jenkins: push skipped'
+                    }
+                }
             }
         }
     }
 
     post {
         always {
-            sh 'rm -f .env'
+            // Removes only this build's test containers, test database and temporary tags
+            sh '''
+                docker compose down -v --remove-orphans || true
+                docker image rm "risapan07/easypick-frontend:$IMAGE_TAG" "risapan07/easypick-backend:$IMAGE_TAG" || true
+            '''
         }
         success {
-            echo 'EasyPick deployed successfully!'
+            echo 'EasyPick pipeline passed'
         }
         failure {
             echo 'EasyPick pipeline failed. Check the console output.'
