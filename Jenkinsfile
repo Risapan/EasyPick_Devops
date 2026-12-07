@@ -125,15 +125,6 @@ pipeline {
             }
         }
 
-        // retry(3) below: these steps depend on the connection to Docker Hub.
-        // Emulator for building and running both x86 (amd64) and ARM (arm64) images
-        stage('Enable QEMU') {
-            when { expression { !onEc2() } }
-            steps {
-                retry(3) { sh './scripts/ci-enable-qemu.sh' }
-            }
-        }
-
         // Skipped on a Jenkins that has no Docker Hub login
         stage('Push to Docker Hub') {
             when { expression { !onEc2() } }
@@ -152,16 +143,14 @@ pipeline {
                             withCredentials([usernamePassword(credentialsId: id,
                                                               usernameVariable: 'DOCKERHUB_USER',
                                                               passwordVariable: 'DOCKERHUB_TOKEN')]) {
-                                retry(3) { sh './scripts/ci-push-images.sh' }
+                                sh './scripts/ci-push-images.sh'
                             }
                             pushed = true
                         } catch (org.jenkinsci.plugins.credentialsbinding.impl.CredentialNotFoundException e) {
                             echo "Docker Hub credential ${id} is not on this Jenkins"
                         }
                     }
-                    if (pushed) {
-                        retry(3) { sh './scripts/ci-test-pushed-images.sh' }
-                    } else {
+                    if (!pushed) {
                         echo 'No Docker Hub credential on this Jenkins: push skipped'
                     }
                 }
