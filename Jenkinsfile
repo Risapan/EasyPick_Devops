@@ -162,17 +162,16 @@ pipeline {
         }
 
         // ---- CD to AWS: only when this build's images are on Docker Hub ----
-        // Needs the Jenkins credential "aws-terraform": kind "Username with password",
-        // username = AWS access key ID, password = AWS secret access key.
+        // Needs the Jenkins credential "aws-terraform" (kind: AWS Credentials).
         // A Jenkins without it skips AWS, like the Docker Hub push above.
         stage('Provision AWS (Terraform)') {
             when { expression { !onEc2() && env.IMAGES_PUSHED == 'true' } }
             steps {
                 script {
                     try {
-                        withCredentials([usernamePassword(credentialsId: 'aws-terraform',
-                                             usernameVariable: 'AWS_ACCESS_KEY_ID',
-                                             passwordVariable: 'AWS_SECRET_ACCESS_KEY')]) {
+                        withCredentials([aws(credentialsId: 'aws-terraform',
+                                             accessKeyVariable: 'AWS_ACCESS_KEY_ID',
+                                             secretKeyVariable: 'AWS_SECRET_ACCESS_KEY')]) {
                             sh '''
                                 terraform -chdir=infra init -input=false -backend-config="bucket=$TF_STATE_BUCKET"
                                 terraform -chdir=infra apply -input=false -auto-approve
@@ -180,7 +179,7 @@ pipeline {
                         }
                         env.AWS_READY = 'true'
                     } catch (org.jenkinsci.plugins.credentialsbinding.impl.CredentialNotFoundException e) {
-                        echo "AWS deploy skipped: ${e.message}"
+                        echo 'No aws-terraform credential on this Jenkins: AWS deploy skipped'
                     }
                 }
             }
@@ -189,9 +188,9 @@ pipeline {
         stage('Deploy to AWS') {
             when { expression { env.AWS_READY == 'true' } }
             steps {
-                withCredentials([usernamePassword(credentialsId: 'aws-terraform',
-                                     usernameVariable: 'AWS_ACCESS_KEY_ID',
-                                     passwordVariable: 'AWS_SECRET_ACCESS_KEY')]) {
+                withCredentials([aws(credentialsId: 'aws-terraform',
+                                     accessKeyVariable: 'AWS_ACCESS_KEY_ID',
+                                     secretKeyVariable: 'AWS_SECRET_ACCESS_KEY')]) {
                     sh './scripts/ci-deploy-aws.sh'
                 }
             }
