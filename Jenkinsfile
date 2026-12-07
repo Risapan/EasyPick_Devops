@@ -125,6 +125,14 @@ pipeline {
             }
         }
 
+        // Emulator for building and running both x86 (amd64) and ARM (arm64) images
+        stage('Enable QEMU') {
+            when { expression { !onEc2() } }
+            steps {
+                sh './scripts/ci-enable-qemu.sh'
+            }
+        }
+
         // Skipped on a Jenkins that has no Docker Hub login
         stage('Push to Docker Hub') {
             when { expression { !onEc2() } }
@@ -150,7 +158,9 @@ pipeline {
                             echo "Docker Hub credential ${id} is not on this Jenkins"
                         }
                     }
-                    if (!pushed) {
+                    if (pushed) {
+                        sh './scripts/ci-test-pushed-images.sh'
+                    } else {
                         echo 'No Docker Hub credential on this Jenkins: push skipped'
                     }
                 }

@@ -5,6 +5,13 @@
 # DRY_RUN=1 builds both platforms without logging in or pushing.
 set -euo pipefail
 
+# Use the builder from ci-enable-qemu.sh if this machine needed one. Its settings must
+# be found even after the config directory changes below.
+if docker buildx inspect easypick-multiarch >/dev/null 2>&1; then
+    export BUILDX_CONFIG=${BUILDX_CONFIG:-${DOCKER_CONFIG:-$HOME/.docker}/buildx}
+    export BUILDX_BUILDER=easypick-multiarch
+fi
+
 if [ -z "${DRY_RUN:-}" ]; then
     OUTPUT=--push
     # Pin the current Docker endpoint, then use a private config directory so the
