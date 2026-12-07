@@ -1,34 +1,35 @@
-// EasyPick CI pipeline: runs on the Mac Jenkins (job "EasyPick", http://localhost:8080).
-// Checks the code, builds the images, tests a throwaway copy of the stack,
-// updates the app on this Mac (http://localhost:5173), then pushes the images to Docker Hub.
-// The EC2 deployment is separate: see Jenkinsfile, run by Jenkins on the EC2 VM.
+// EasyPick pipeline: one file for every Jenkins (EC2 server, Mac or Linux).
+// Needs only Git and Docker. No .env file and no credentials are required.
+//
+// On EC2:    build -> deploy publicly. Tests are skipped: the VM has only 1 GB RAM.
+// Elsewhere: check -> build -> test -> deploy to localhost:5173 -> push to Docker Hub.
+def onEc2() {
+    return fileExists('/var/lib/jenkins/easypick')
+}
+
 pipeline {
     agent any
 
     environment {
-        // brew-service Jenkins doesn't inherit the shell PATH (docker, node, npm)
+        // Homebrew Jenkins doesn't inherit the shell PATH
         PATH                 = "${env.HOME}/.docker/bin:/usr/local/bin:/opt/homebrew/bin:${env.PATH}"
-        // Unique per build, so cleanup can only ever remove this build's containers and data
+        // Unique per build, so cleanup can only remove this build's test containers and data.
+        // scripts/deploy.sh sets the real project name.
         COMPOSE_PROJECT_NAME = "easypick-ci-${env.BUILD_NUMBER}"
-        COMPOSE_FILE         = 'compose.yaml'
         IMAGE_TAG            = "ci-${env.BUILD_NUMBER}"
-        // Throwaway values for the test stack; no real credentials are needed
-        MYSQL_ROOT_PASSWORD  = "ci-only-${env.BUILD_NUMBER}"
-        MYSQL_DATABASE       = 'easypick'
-        FRONTEND_URL         = 'http://localhost:5173'
-        // Jenkins credential ID (Username with password: Docker Hub username + access token).
-        // This is only the ID; the token itself stays in Jenkins > Credentials.
-        DOCKERHUB_CREDS_ID   = '5487e2f0-b191-4d44-ac76-5e0bcc6f853b'
+        // Keep macOS metadata files out of the archives sent to Docker
+        COPYFILE_DISABLE     = '1'
     }
 
     options {
         timestamps()
-        timeout(time: 30, unit: 'MINUTES')
+        timeout(time: 40, unit: 'MINUTES')
         disableConcurrentBuilds()
         skipDefaultCheckout()
         buildDiscarder(logRotator(numToKeepStr: '10'))
     }
 
+    // Check GitHub every ~5 minutes
     triggers {
         pollSCM('H/5 * * * *')
     }
@@ -42,35 +43,28 @@ pipeline {
 
         stage('Check Environment') {
             steps {
-                sh 'git --version && node --version && npm --version && docker compose version'
+                sh 'git --version && docker --version && docker compose version'
                 sh '''
                     docker info >/dev/null 2>&1 || {
-                        echo 'ERROR: Docker is not running. Start Docker Desktop, then build again.'
+                        echo 'ERROR: Jenkins cannot use Docker. Start Docker; on Linux also run: sudo usermod -aG docker jenkins && sudo systemctl restart jenkins'
                         exit 1
                     }
                 '''
             }
         }
 
+        // Run inside a Node container, so the Jenkins machine needs no Node install
         stage('Code Checks') {
+            when { expression { !onEc2() } }
             parallel {
                 stage('Backend') {
                     steps {
-                        dir('Backend') {
-                            sh 'npm ci --no-fund --no-audit'
-                            sh 'find . -name "*.js" -not -path "./node_modules/*" -print0 | xargs -0 -n1 node --check'
-                            sh 'npm audit --omit=dev --audit-level=critical'
-                        }
+                        sh './scripts/ci-code-checks.sh backend'
                     }
                 }
                 stage('Frontend') {
                     steps {
-                        dir('Frontend') {
-                            sh 'npm ci --no-fund --no-audit'
-                            sh 'npm run lint'
-                            sh 'npm run build'
-                            sh 'npm audit --omit=dev --audit-level=critical'
-                        }
+                        sh './scripts/ci-code-checks.sh frontend'
                     }
                 }
             }
@@ -78,12 +72,24 @@ pipeline {
 
         stage('Build Docker Images') {
             steps {
-                sh 'docker compose config -q'
-                sh 'docker compose build'
+                // One at a time, for the small EC2 VM
+                sh '''
+                    set +x  # keep the database password out of the build log
+                    . ./scripts/host-env.sh
+                    docker compose config -q
+                    docker compose build backend
+                    docker compose build frontend
+                '''
             }
         }
 
+        // A throwaway copy of the app, on random free ports
         stage('Integration Test') {
+            when { expression { !onEc2() } }
+            environment {
+                FRONTEND_PORT = '127.0.0.1:0'
+                BACKEND_PORT  = '127.0.0.1:0'
+            }
             steps {
                 sh '''
                     docker compose up -d
@@ -99,29 +105,54 @@ pipeline {
             }
         }
 
-        // The stages below are only reached when every check above passed.
-        // Runs before the push, so a slow upload doesn't delay the local app.
-        stage('Deploy to localhost') {
-            environment {
-                // The persistent local app: same project name (and database volume)
-                // as a manual `docker compose up` in the repo
-                COMPOSE_PROJECT_NAME = 'easypick_devops'
-                COMPOSE_FILE         = 'compose.yaml'
-            }
+        stage('Deploy') {
             steps {
-                // Must match the password the local MySQL volume was created with
-                withCredentials([string(credentialsId: 'mysql-root-password', variable: 'MYSQL_ROOT_PASSWORD')]) {
-                    sh './scripts/ci-deploy-local.sh'
+                script {
+                    if (onEc2()) {
+                        sh './scripts/deploy.sh'
+                    } else {
+                        try {
+                            // Must match the password this machine's MySQL volume was created with
+                            withCredentials([string(credentialsId: 'mysql-root-password', variable: 'MYSQL_ROOT_PASSWORD')]) {
+                                sh './scripts/deploy.sh'
+                            }
+                        } catch (org.jenkinsci.plugins.credentialsbinding.impl.CredentialNotFoundException e) {
+                            echo 'No mysql-root-password credential here: using the default from compose.yaml'
+                            sh './scripts/deploy.sh'
+                        }
+                    }
                 }
             }
         }
 
+        // Skipped on a Jenkins that has no Docker Hub login
         stage('Push to Docker Hub') {
+            when { expression { !onEc2() } }
             steps {
-                withCredentials([usernamePassword(credentialsId: env.DOCKERHUB_CREDS_ID,
-                                                  usernameVariable: 'DOCKERHUB_USER',
-                                                  passwordVariable: 'DOCKERHUB_TOKEN')]) {
-                    sh './scripts/ci-push-images.sh'
+                script {
+                    // Jenkins credential IDs (Docker Hub username + access token), one per
+                    // Jenkins server. Only IDs: the tokens stay inside Jenkins.
+                    def credentialIds = [
+                        '5487e2f0-b191-4d44-ac76-5e0bcc6f853b',
+                        '1b8d0f5a-7133-4a83-80e8-ac3c4ef2d464'  // Mac
+                    ]
+                    def pushed = false
+                    for (id in credentialIds) {
+                        if (pushed) { break }
+                        try {
+                            withCredentials([usernamePassword(credentialsId: id,
+                                                              usernameVariable: 'DOCKERHUB_USER',
+                                                              passwordVariable: 'DOCKERHUB_TOKEN')]) {
+                                sh './scripts/ci-push-images.sh'
+                            }
+                            pushed = true
+                        } catch (org.jenkinsci.plugins.credentialsbinding.impl.CredentialNotFoundException e) {
+                            echo "Docker Hub credential ${id} is not on this Jenkins"
+                        }
+                    }
+                    if (!pushed) {
+                        echo 'No Docker Hub credential on this Jenkins: push skipped'
+                    }
                 }
             }
         }
@@ -129,17 +160,17 @@ pipeline {
 
     post {
         always {
-            // Removes only this build's containers, test database and images
+            // Removes only this build's test containers, test database and temporary tags
             sh '''
                 docker compose down -v --remove-orphans || true
                 docker image rm "risapan07/easypick-frontend:$IMAGE_TAG" "risapan07/easypick-backend:$IMAGE_TAG" || true
             '''
         }
         success {
-            echo 'EasyPick CI passed. App: http://localhost:5173'
+            echo 'EasyPick pipeline passed'
         }
         failure {
-            echo 'EasyPick CI failed. Check the console output.'
+            echo 'EasyPick pipeline failed. Check the console output.'
         }
     }
 }
