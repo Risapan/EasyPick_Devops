@@ -6,8 +6,8 @@ pipeline {
     environment {
         COMPOSE_PROJECT_NAME = 'easypick'
         IMAGE_TAG            = "${env.BUILD_NUMBER}"
-        // DB password is generated once on the VM and kept outside the workspace
-        SECRETS_DIR          = '/var/lib/jenkins/easypick'
+        // Homebrew Jenkins on a Mac doesn't have Docker on its PATH
+        PATH                 = "${env.PATH}:${env.HOME}/.docker/bin:/usr/local/bin:/opt/homebrew/bin"
     }
 
     options {
@@ -41,16 +41,20 @@ pipeline {
                 sh '''
                     set -e
                     umask 077
+                    # DB password is generated once and kept outside the workspace:
+                    # the existing folder on the EC2 VM, or the home folder elsewhere
+                    SECRETS_DIR=/var/lib/jenkins/easypick
+                    [ -d "$SECRETS_DIR" ] || SECRETS_DIR="$HOME/.easypick"
                     mkdir -p "$SECRETS_DIR"
                     if [ ! -f "$SECRETS_DIR/db.env" ]; then
                         echo "MYSQL_ROOT_PASSWORD=$(openssl rand -hex 24)" > "$SECRETS_DIR/db.env"
-                        echo 'Generated a new MySQL root password on the VM'
+                        echo 'Generated a new MySQL root password'
                     fi
 
                     # Public IP of this EC2 instance (IMDSv2); fall back to localhost
-                    TOKEN=$(curl -s -m 3 -X PUT http://169.254.169.254/latest/api/token \
+                    TOKEN=$(curl -sf -m 3 -X PUT http://169.254.169.254/latest/api/token \
                               -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' || true)
-                    PUBLIC_IP=$(curl -s -m 3 -H "X-aws-ec2-metadata-token: $TOKEN" \
+                    PUBLIC_IP=$(curl -sf -m 3 -H "X-aws-ec2-metadata-token: $TOKEN" \
                               http://169.254.169.254/latest/meta-data/public-ipv4 || true)
                     PUBLIC_IP=${PUBLIC_IP:-localhost}
                     echo "Deploying for host: $PUBLIC_IP"
