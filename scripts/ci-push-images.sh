@@ -1,8 +1,8 @@
 #!/bin/bash
-# Builds the images for Intel (EC2) and ARM (Mac) and pushes them to Docker Hub
+# Builds the images for Intel (EC2) and pushes them to Docker Hub
 # as :<build number> and :latest.
 # Needs BUILD_NUMBER, DOCKERHUB_USER and DOCKERHUB_TOKEN.
-# DRY_RUN=1 builds both platforms without logging in or pushing.
+# DRY_RUN=1 builds without logging in or pushing.
 set -euo pipefail
 
 if [ -z "${DRY_RUN:-}" ]; then
@@ -25,7 +25,7 @@ fi
 push() {
     local image=risapan07/easypick-$1 context=$2
     docker buildx build \
-        --platform linux/amd64,linux/arm64 $OUTPUT \
+        --platform linux/amd64 $OUTPUT \
         -t "$image:$BUILD_NUMBER" -t "$image:latest" "$context"
     echo "Done: $image:$BUILD_NUMBER and $image:latest"
 }
