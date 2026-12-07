@@ -24,7 +24,7 @@ function SignupPage() {
 
     try {
       // Direct call to port 8000 or relative /api if Vite proxy is used
-      const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:8000";
+      const apiUrl = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
       const res = await axios.post(
         `${apiUrl}/api/auth/register`,
         {

@@ -2,7 +2,8 @@
 // Needs only Git and Docker. No .env file and no credentials are required.
 //
 // On EC2:    build -> deploy publicly. Tests are skipped: the VM has only 1 GB RAM.
-// Elsewhere: check -> build -> test -> deploy to localhost:5173 -> push to Docker Hub.
+// Elsewhere: check -> build -> test -> deploy to localhost:5173 -> push to Docker Hub
+//            -> Terraform (AWS server) -> deploy the pushed images to AWS.
 def onEc2() {
     return fileExists('/var/lib/jenkins/easypick')
 }
@@ -19,6 +20,8 @@ pipeline {
         IMAGE_TAG            = "ci-${env.BUILD_NUMBER}"
         // Keep macOS metadata files out of the archives sent to Docker
         COPYFILE_DISABLE     = '1'
+        // S3 bucket holding the Terraform state (create it once, see infra/README.md)
+        TF_STATE_BUCKET      = 'easypick-tfstate-risapan07'
     }
 
     options {
@@ -146,6 +149,7 @@ pipeline {
                                 sh './scripts/ci-push-images.sh'
                             }
                             pushed = true
+                            env.IMAGES_PUSHED = 'true'
                         } catch (org.jenkinsci.plugins.credentialsbinding.impl.CredentialNotFoundException e) {
                             echo "Docker Hub credential ${id} is not on this Jenkins"
                         }
@@ -153,6 +157,41 @@ pipeline {
                     if (!pushed) {
                         echo 'No Docker Hub credential on this Jenkins: push skipped'
                     }
+                }
+            }
+        }
+
+        // ---- CD to AWS: only when this build's images are on Docker Hub ----
+        // Needs the Jenkins credential "aws-terraform" (kind: AWS Credentials).
+        // A Jenkins without it skips AWS, like the Docker Hub push above.
+        stage('Provision AWS (Terraform)') {
+            when { expression { !onEc2() && env.IMAGES_PUSHED == 'true' } }
+            steps {
+                script {
+                    try {
+                        withCredentials([aws(credentialsId: 'aws-terraform',
+                                             accessKeyVariable: 'AWS_ACCESS_KEY_ID',
+                                             secretKeyVariable: 'AWS_SECRET_ACCESS_KEY')]) {
+                            sh '''
+                                terraform -chdir=infra init -input=false -backend-config="bucket=$TF_STATE_BUCKET"
+                                terraform -chdir=infra apply -input=false -auto-approve
+                            '''
+                        }
+                        env.AWS_READY = 'true'
+                    } catch (org.jenkinsci.plugins.credentialsbinding.impl.CredentialNotFoundException e) {
+                        echo 'No aws-terraform credential on this Jenkins: AWS deploy skipped'
+                    }
+                }
+            }
+        }
+
+        stage('Deploy to AWS') {
+            when { expression { env.AWS_READY == 'true' } }
+            steps {
+                withCredentials([aws(credentialsId: 'aws-terraform',
+                                     accessKeyVariable: 'AWS_ACCESS_KEY_ID',
+                                     secretKeyVariable: 'AWS_SECRET_ACCESS_KEY')]) {
+                    sh './scripts/ci-deploy-aws.sh'
                 }
             }
         }
