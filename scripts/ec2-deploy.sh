@@ -10,7 +10,9 @@ RAW=https://raw.githubusercontent.com/Risapan/EasyPick_Devops/$COMMIT
 
 # First deploy: wait until user_data has finished installing Docker
 cloud-init status --wait >/dev/null || true
-command -v docker >/dev/null || { echo 'ERROR: Docker is not installed (check /var/log/cloud-init-output.log)'; exit 1; }
+# user_data runs only once, so install Docker here if that attempt failed
+docker compose version >/dev/null 2>&1 || curl -fsSL https://get.docker.com | sh
+docker compose version >/dev/null || { echo 'ERROR: Docker is not installed (check /var/log/cloud-init-output.log)'; exit 1; }
 
 mkdir -p "$APP_DIR"
 cd "$APP_DIR"
@@ -19,10 +21,11 @@ cd "$APP_DIR"
 curl -fsSL -o compose.yaml "$RAW/compose.prod.yaml"
 curl -fsSL -o schema.sql "$RAW/Backend/schema.sql"
 
-# Database password: generated once on this server, never in Git or Terraform state
+# Secrets: generated once on this server, never in Git or Terraform state
 if [ ! -f db.env ]; then
     (umask 077; echo "MYSQL_ROOT_PASSWORD=$(openssl rand -hex 24)" > db.env)
 fi
+grep -q '^JWT_SECRET=' db.env || echo "JWT_SECRET=$(openssl rand -hex 32)" >> db.env
 set -a
 . ./db.env
 set +a
