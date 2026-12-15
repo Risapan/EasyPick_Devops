@@ -1,7 +1,7 @@
 variable "region" {
   description = "AWS region for the app server"
   type        = string
-  default     = "ap-south-1" # Mumbai, closest to Sri Lanka
+  default     = "ap-southeast-2" # Sydney
 }
 
 variable "instance_type" {
