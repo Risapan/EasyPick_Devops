@@ -14,18 +14,18 @@ The server never builds anything; it only pulls images. App URL: `http://<public
 
 ## One-time setup
 
-1. **IAM user for Jenkins** (AWS console -> IAM -> Users -> Create user, e.g. `jenkins-terraform`).
+1. **IAM user for Jenkins** (AWS console -> IAM -> Users -> Create user, e.g. `aws-terraform`).
    Attach: `AmazonEC2FullAccess`, `AmazonSSMFullAccess`, `IAMFullAccess` (Terraform creates the
    server's role), `AmazonS3FullAccess`. Fine for coursework; narrow these later.
-   Then Security credentials -> Create access key -> "Command Line Interface".
+   Then Security credentials -> Create access key -> "Application running outside AWS".
 
-2. **S3 bucket for Terraform state** (region `ap-south-1`). Bucket names are global: if
+2. **S3 bucket for Terraform state** (region `ap-southeast-2`). Bucket names are global: if
    `easypick-tfstate-risapan07` is taken, pick another and change `TF_STATE_BUCKET` in the Jenkinsfile.
    ```bash
    # keys only for this shell; don't run `aws configure` on a shared machine
-   export AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... AWS_DEFAULT_REGION=ap-south-1
+   export AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... AWS_DEFAULT_REGION=ap-southeast-2
    aws s3api create-bucket --bucket easypick-tfstate-risapan07 \
-       --create-bucket-configuration LocationConstraint=ap-south-1
+       --create-bucket-configuration LocationConstraint=ap-southeast-2
    aws s3api put-bucket-versioning --bucket easypick-tfstate-risapan07 \
        --versioning-configuration Status=Enabled
    unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
@@ -56,8 +56,8 @@ The server never builds anything; it only pulls images. App URL: `http://<public
 
 ## Notes
 
-- The DB password is generated on the server (`/opt/easypick/db.env`): it is never in Git,
-  Jenkins or the Terraform state.
+- The DB password and JWT secret are generated on the server (`/opt/easypick/db.env`): they are
+  never in Git, Jenkins or the Terraform state.
 - `lifecycle.ignore_changes = [ami, user_data]` stops Terraform from replacing the server
   (and its database) when Ubuntu releases a new image.
 - Only one Jenkins should hold `aws-terraform`. Docker Hub tags are build numbers, so two
