@@ -21,7 +21,7 @@ pipeline {
         // Keep macOS metadata files out of the archives sent to Docker
         COPYFILE_DISABLE     = '1'
         // S3 bucket holding the Terraform state (create it once, see infra/README.md)
-        TF_STATE_BUCKET      = 'easypick-tfstate-risapan07'
+        TF_STATE_BUCKET      = 'easypick-tfstate-risapan07-355155952036-ap-southeast-2-an'
     }
 
     options {

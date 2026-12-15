@@ -19,14 +19,13 @@ The server never builds anything; it only pulls images. App URL: `http://<public
    server's role), `AmazonS3FullAccess`. Fine for coursework; narrow these later.
    Then Security credentials -> Create access key -> "Application running outside AWS".
 
-2. **S3 bucket for Terraform state** (region `ap-southeast-2`). Bucket names are global: if
-   `easypick-tfstate-risapan07` is taken, pick another and change `TF_STATE_BUCKET` in the Jenkinsfile.
+2. **S3 bucket for Terraform state** (region `ap-southeast-2`). Already created in the S3 console:
+   `easypick-tfstate-risapan07-355155952036-ap-southeast-2-an`.
+   To use another bucket, change `TF_STATE_BUCKET` in the Jenkinsfile. Turn on versioning once:
    ```bash
    # keys only for this shell; don't run `aws configure` on a shared machine
    export AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... AWS_DEFAULT_REGION=ap-southeast-2
-   aws s3api create-bucket --bucket easypick-tfstate-risapan07 \
-       --create-bucket-configuration LocationConstraint=ap-southeast-2
-   aws s3api put-bucket-versioning --bucket easypick-tfstate-risapan07 \
+   aws s3api put-bucket-versioning --bucket easypick-tfstate-risapan07-355155952036-ap-southeast-2-an \
        --versioning-configuration Status=Enabled
    unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
    ```
@@ -50,7 +49,7 @@ The server never builds anything; it only pulls images. App URL: `http://<public
   ```
 - **Delete everything** (also deletes the database):
   ```bash
-  terraform -chdir=infra init -backend-config="bucket=easypick-tfstate-risapan07"
+  terraform -chdir=infra init -backend-config="bucket=easypick-tfstate-risapan07-355155952036-ap-southeast-2-an"
   terraform -chdir=infra destroy
   ```
 
